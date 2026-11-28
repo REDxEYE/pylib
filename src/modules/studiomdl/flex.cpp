@@ -399,6 +399,22 @@ PyObject *Mesh_add_eyeball(PyObject *self, PyObject *args, PyObject *kwargs) {
     });
 }
 
+PyObject *Mesh_add_flex_controller(PyObject *self, PyObject *args, PyObject *kwargs) {
+    return guarded([&]() -> PyObject * {
+        Args a("add_flex_controller", args, kwargs, {"name", "group", "min", "max"}, 1, 4);
+        smdl::Mesh &mesh = view_of<smdl::Mesh>(self);
+        ModelObject *owner = owner_of<smdl::Mesh>(self);
+        const std::string name = a.get<std::string>(0);
+        const std::string group = a.get<std::string>(1, "default");
+        const float min = a.get<float>(2, 0.0f);
+        const float max = a.get<float>(3, 1.0f);
+        const smdl::FlexControllerId id = mesh.addFlexController(group, name, min, max);
+        Ref info = Ref::check(Py_BuildValue("(ssff)", name.c_str(), group.c_str(), (double) min, (double) max));
+        store_value(owner, "controller", 0, id, info.get());
+        return make_view(owner, FlexControllerRef{id});
+    });
+}
+
 PyObject *Mesh_add_flex(PyObject *self, PyObject *args, PyObject *kwargs) {
     return guarded([&]() -> PyObject * {
         Args a("add_flex", args, kwargs, {"name", "shape"}, 2, 2);
@@ -563,6 +579,11 @@ const PyMethodDef mesh_methods[] = {
      "0.0, pupil_scale: float = 1.0) -> Eyeball\n--\n\n`eyeball`: bone (Bone or name), position in model space (x, "
      "y, z), material = a material of the geometry, diameter, z_angle in degrees. At most 4 per mesh. Returns the "
      "Eyeball."},
+    {"add_flex_controller", PYSMDL_METHOD(Mesh_add_flex_controller), PYSMDL_KW,
+     "add_flex_controller(name: str, group: str = 'default', min: float = 0.0, max: float = 1.0) -> "
+     "FlexController\n--\n\n`flexcontroller <group> range <min> <max> <name>` in this mesh's `$model` block: a "
+     "controller of the model like Model.add_flex_controller (names shared with it), made with the mesh, before its "
+     "combination controls bind theirs: an eyelid control finds eyes_updown only if it exists by then."},
     {"add_flex", PYSMDL_METHOD(Mesh_add_flex), PYSMDL_KW,
      "add_flex(name: str, shape: Shape | str | int | None) -> FlexKey\n--\n\n`flex <name> frame <shape>`: a flex "
      "from a shape (Shape, name, index, or None for the base shape). Consecutive calls with the same name make one "
