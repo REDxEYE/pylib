@@ -93,7 +93,7 @@ if (PYLIB_WITH_STUDIOMDL)
             studiomdl_v2
             GIT_REPOSITORY https://github.com/REDxEYE/studiomdl_v2.git
             # Pinned for reproducible builds; bump deliberately.
-            GIT_TAG 0804dbc
+            GIT_TAG 27828b703e2040756d5a98b25405f9a651c7ffd1
     )
     # Must follow meshoptimizer: studiomdl links the host's meshoptimizer target when it exists and would otherwise
     # define its own (vendored) one, which then collides with ours.
