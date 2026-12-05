@@ -26,12 +26,17 @@ jobs:
         with:
           arch: x64
 
+      - name: Install offscreen viewer dependencies
+        run: vcpkg install liblzma:x64-windows-static-md opengl-registry:x64-windows-static-md
+
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
             -DPython3_ROOT_DIR="${{ env.pythonLocation }}" `
-            -DBUILD_SHARED_LIBS=OFF
+            -DBUILD_SHARED_LIBS=OFF `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
 
       - name: Build
         run: cmake --build build --target pylib --parallel
@@ -42,7 +47,7 @@ jobs:
       - name: Check stripped module
         run: |
           $env:PYTHONPATH = "$PWD/build"
-          python -c "import pylib; pylib.studiomdl.Model('check')"
+          python -c "from pylib import studiomdl as s; s.Model('check'); assert hasattr(s.OffscreenViewer, 'set_lights') and hasattr(s.OffscreenViewer, 'set_jiggle')"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -63,6 +68,9 @@ jobs:
         run: |
           "$PYTHON" -m pip install --upgrade "cmake>=3.26"
           echo "/opt/python/cp311-cp311/bin" >> "$GITHUB_PATH"
+
+      - name: Install offscreen viewer dependencies
+        run: dnf install -y xz-devel
 
       - name: Configure
         run: |
@@ -89,6 +97,7 @@ jobs:
       - name: Run tests
         run: |
           "$PYTHON" -m pip install numpy
+          PYTHONPATH="$PWD/build" "$PYTHON" -c "from pylib import studiomdl as s; assert hasattr(s.OffscreenViewer, 'set_lights') and hasattr(s.OffscreenViewer, 'set_jiggle')"
           PYTHONPATH="$PWD/build" "$PYTHON" -m unittest discover -s tests -v
 
       - name: Upload artifact
