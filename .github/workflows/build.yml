@@ -145,7 +145,8 @@ jobs:
 
       # The runner loads the arm64 slice from the final artifact.
       - name: Check stripped universal module
-        run: PYTHONPATH="$PWD/build_universal" python -c "import pylib; pylib.studiomdl.Model('check')"
+        run: |
+          PYTHONPATH="$PWD/build_universal" python -c 'from pylib import studiomdl as s; s.Model("check"); assert hasattr(s, "CompiledPreview"); assert not hasattr(s, "OffscreenViewer")'
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

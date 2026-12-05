@@ -93,10 +93,10 @@ if (PYLIB_WITH_STUDIOMDL)
             studiomdl_v2
             GIT_REPOSITORY https://github.com/REDxEYE/studiomdl_v2.git
             # Pinned for reproducible builds; bump deliberately.
-            GIT_TAG 16f722b66a1c7c8efd46d3b08c0df571e697f0f5
+            GIT_TAG 3bb36a7ea03682d45999c5e51864c9f77d8712fa
     )
     set(STUDIOMDL_BUILD_COMPILED_PREVIEW ON)
-    set(STUDIOMDL_BUILD_HEADLESS_VIEWER ON)
+    set(STUDIOMDL_BUILD_HEADLESS_VIEWER ON) # studiomdl enables it only on supported platforms.
     # Must follow meshoptimizer: studiomdl links the host's meshoptimizer target when it exists and would otherwise
     # define its own (vendored) one, which then collides with ours.
     FetchContent_MakeAvailable(studiomdl_v2)
