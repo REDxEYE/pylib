@@ -16,6 +16,13 @@ PyTypeObject *ModelType = nullptr;
 static PyTypeObject *ResultType = nullptr;
 static PyObject *MessageType = nullptr;  // collections.namedtuple("Message", "severity text")
 
+#ifdef PYLIB_WITH_COMPILED_PREVIEW
+int init_compiled_preview(PyObject *module);
+#endif
+#ifdef PYLIB_WITH_OFFSCREEN_VIEWER
+int init_offscreen_viewer(PyObject *module);
+#endif
+
 static const Part *const parts[] = {
     &part_globals,
     &part_skeleton,
@@ -355,6 +362,9 @@ static int add_extra_typing(PyObject *module) {
         "import collections.abc as _abc\n"
         "import os\n"
         "from collections.abc import Buffer, Iterable, Mapping\n"
+#ifdef PYLIB_WITH_COMPILED_PREVIEW
+        "from numpy.typing import NDArray\n"
+#endif
         "\n"
         "# `Sequence` below is the animation sequence class; abstract sequences use _abc.Sequence.\n"
         "StrPath = str | os.PathLike[str]\n"
@@ -413,6 +423,14 @@ static int init_module(PyObject *module) {
     if (typed_members("Result", Result_methods, Result_getsets) < 0 ||
         add_type(module, "Result", &Result_spec, &ResultType) < 0)
         return -1;
+#ifdef PYLIB_WITH_COMPILED_PREVIEW
+    if (init_compiled_preview(module) < 0)
+        return -1;
+#endif
+#ifdef PYLIB_WITH_OFFSCREEN_VIEWER
+    if (init_offscreen_viewer(module) < 0)
+        return -1;
+#endif
 
     static std::vector<PyMethodDef> module_methods;
     for (const Part *part: parts) {
