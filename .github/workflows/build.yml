@@ -87,7 +87,9 @@ jobs:
           objdump -T build/pylib.abi3.so | grep -oE 'GLIBCXX_[0-9.]+' | sort -V | uniq | tail -1
 
       - name: Run tests
-        run: PYTHONPATH="$PWD/build" "$PYTHON" -m unittest discover -s tests -v
+        run: |
+          "$PYTHON" -m pip install numpy
+          PYTHONPATH="$PWD/build" "$PYTHON" -m unittest discover -s tests -v
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
