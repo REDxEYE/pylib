@@ -6,11 +6,17 @@ on:
   pull_request:
     branches: [ rewrite ]
 
+env:
+  SCCACHE_GHA_ENABLED: "true"
+  CMAKE_C_COMPILER_LAUNCHER: sccache
+  CMAKE_CXX_COMPILER_LAUNCHER: sccache
+
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -63,10 +69,11 @@ jobs:
       PYTHON: /opt/python/cp311-cp311/bin/python
     steps:
       - uses: actions/checkout@v4
+      - uses: mozilla-actions/sccache-action@v0.0.11
 
-      - name: Install CMake
+      - name: Install CMake and Ninja
         run: |
-          "$PYTHON" -m pip install --upgrade "cmake>=3.26"
+          "$PYTHON" -m pip install --upgrade "cmake>=3.26" ninja
           echo "/opt/python/cp311-cp311/bin" >> "$GITHUB_PATH"
 
       - name: Install offscreen viewer dependencies
@@ -76,7 +83,7 @@ jobs:
         run: |
           cmake --version
           gcc --version
-          cmake -S . -B build \
+          cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DPython3_ROOT_DIR=/opt/python/cp311-cp311 \
             -DBUILD_SHARED_LIBS=OFF
@@ -111,6 +118,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -120,23 +128,23 @@ jobs:
       # Both halves include pylib.studiomdl; its libc++ std::format of floating point needs macOS 13.3+.
       - name: Build x86_64
         run: |
-          cmake -S . -B build_x86_64 \
+          cmake -S . -B build_x86_64 -G Ninja \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
             -DCMAKE_BUILD_TYPE=Release \
             -DPython3_ROOT_DIR="${{ env.pythonLocation }}" \
             -DBUILD_SHARED_LIBS=OFF
-          cmake --build build_x86_64 --config Release --target pylib
+          cmake --build build_x86_64 --config Release --target pylib --parallel
 
       - name: Build arm64
         run: |
-          cmake -S . -B build_arm64 \
+          cmake -S . -B build_arm64 -G Ninja \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
             -DCMAKE_BUILD_TYPE=Release \
             -DPython3_ROOT_DIR="${{ env.pythonLocation }}" \
             -DBUILD_SHARED_LIBS=OFF
-          cmake --build build_arm64 --config Release --target pylib
+          cmake --build build_arm64 --config Release --target pylib --parallel
 
       - name: Create universal binary
         run: |
