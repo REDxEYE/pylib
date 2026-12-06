@@ -287,14 +287,10 @@ std::string material_name(std::string path) {
     return path;
 }
 
-// Replaces the snapshot with `next` (a new revision). A viewer may publish a resolved size meanwhile: retry on top.
+// The GIL serializes publishers; viewers only read snapshots and update their resolution metadata.
 void publish(TextureState &state, TextureContent next) {
-    auto current = state.asset->load();
-    std::shared_ptr<const TextureContent> replacement;
-    do {
-        next.revision = current->revision + 1;
-        replacement = std::make_shared<const TextureContent>(next);
-    } while (!state.asset->compare_exchange_weak(current, replacement));
+    next.revision = state.asset->load()->revision + 1;
+    state.asset->store(std::make_shared<const TextureContent>(std::move(next)));
 }
 
 PyObject *new_texture(TextureContent content, std::string name, Options options) {
@@ -368,7 +364,7 @@ PyObject *Texture_from_file(PyObject *, PyObject *args, PyObject *kwargs) {
         auto path = fs_path(a[0], "path", false);
         auto name = material_name(path);
         auto content = lazy_content(TextureContent::Kind::File, std::move(path));
-        content.lazyFile = std::make_shared<std::atomic<std::shared_ptr<const std::string>>>();
+        content.lazyFile = std::make_shared<hlmv::LazyTextureFile>();
         return new_texture(std::move(content), std::move(name), {});
     });
 }
