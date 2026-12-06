@@ -94,7 +94,7 @@ if (PYLIB_WITH_STUDIOMDL)
             studiomdl_v2
             GIT_REPOSITORY https://github.com/REDxEYE/studiomdl_v2.git
             # Pinned for reproducible builds; bump deliberately.
-            GIT_TAG 06b12918ddebb1e50c6df35e6d64124d008e847c
+            GIT_TAG 5522f7ebd6ed799a6fa80a037edcae0394ee7d13
     )
     set(STUDIOMDL_BUILD_COMPILED_PREVIEW ON)
     set(STUDIOMDL_BUILD_HEADLESS_VIEWER ON) # studiomdl enables it only on supported platforms.
