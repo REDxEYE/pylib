@@ -54,6 +54,7 @@ FetchContent_Declare(
         GIT_REPOSITORY https://github.com/richgel999/miniz.git
         GIT_TAG 3.1.2
         GIT_SHALLOW TRUE
+        PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/miniz-debug-format.cmake"
 )
 
 FetchContent_MakeAvailable(miniz)
