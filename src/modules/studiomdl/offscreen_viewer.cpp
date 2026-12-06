@@ -1,8 +1,8 @@
 #include "modules/studiomdl/bind.h"
 #include "headless_viewer.h"
+#include "preview_material.h"
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <future>
@@ -16,6 +16,7 @@ struct ViewerObject {
     PyObject_HEAD
     HeadlessViewer *viewer;
     PyObject *numpy;
+    std::vector<std::pair<std::string, Ref>> *materialSlots;
 };
 
 struct FrameObject {
@@ -38,12 +39,16 @@ struct ReleaseGil {
     ~ReleaseGil() { PyEval_RestoreThread(state); }
 };
 
-// Runs a viewer call without the GIL; C++ argument errors become the module's ValueError/IndexError.
-template<class F>
+// Calls that also update Python slot references keep the GIL for the whole operation.
+template<bool Unlock = true, class F>
 auto call(F f) -> decltype(f()) {
     try {
-        ReleaseGil unlocked;
-        return f();
+        if constexpr (Unlock) {
+            ReleaseGil unlocked;
+            return f();
+        } else {
+            return f();
+        }
     } catch (const std::invalid_argument &e) {
         set_smdl_error(SMDL_ERROR_INVALID_ARGUMENT, e.what());
     } catch (const std::out_of_range &e) {
@@ -88,7 +93,7 @@ PyObject *strings(const std::vector<std::string> &values) {
     return list.release();
 }
 
-PyObject *material_dict(const HeadlessViewer::Material &m) {
+PyObject *material_dict(const HeadlessViewer::Material &m, PyObject *material) {
     Ref params = Ref::check(PyDict_New()), edits = Ref::check(PyDict_New());
     for (const auto &[key, value] : m.params) {
         Ref v = Ref::check(Conv<std::string>::to(value));
@@ -103,9 +108,9 @@ PyObject *material_dict(const HeadlessViewer::Material &m) {
     Ref name = Ref::check(Conv<std::string>::to(m.name)), vmt = Ref::check(Conv<std::string>::to(m.vmt)),
         shader = Ref::check(Conv<std::string>::to(m.shader)), error = Ref::check(Conv<std::string>::to(m.error)),
         ignored = Ref::check(strings(m.ignored)), text = Ref::check(Conv<std::string>::to(m.vmtText));
-    return Py_BuildValue("{s:O,s:O,s:O,s:O,s:O,s:O,s:O,s:O}", "name", name.get(), "vmt", vmt.get(), "shader", shader.get(),
+    return Py_BuildValue("{s:O,s:O,s:O,s:O,s:O,s:O,s:O,s:O,s:O}", "name", name.get(), "vmt", vmt.get(), "shader", shader.get(),
                          "params", params.get(), "edits", edits.get(), "error", error.get(), "ignored", ignored.get(),
-                         "vmt_text", text.get());
+                         "vmt_text", text.get(), "material", material);
 }
 
 PyObject *frame_arrays(PyObject *numpy, const HeadlessViewer::Frame &frame) {
@@ -199,9 +204,11 @@ PyObject *Viewer_new(PyTypeObject *type, PyObject *args, PyObject *kwargs) {
         const int width = a.get<int>(0, 512), height = a.get<int>(1, 512);
         const auto shaders = a.has(2) ? fs_path(a[2], "shader_dir") : std::string();
         Ref numpy = Ref::check(PyImport_ImportModule("numpy"));
-        auto *viewer = call([&] { return new HeadlessViewer(width, height, shaders); });
+        auto materials = std::make_unique<std::vector<std::pair<std::string, Ref>>>();
         Ref object = Ref::check(PyType_GenericAlloc(type, 0));
         auto *self = viewer_of(object.get());
+        auto *viewer = call([&] { return new HeadlessViewer(width, height, shaders); });
+        self->materialSlots = materials.release();
         self->viewer = viewer;
         self->numpy = numpy.release();
         return object.release();
@@ -215,6 +222,7 @@ void Viewer_dealloc(PyObject *object) {
         delete self->viewer;
     }
     Py_XDECREF(self->numpy);
+    delete self->materialSlots;
     auto *type = Py_TYPE(object);
     reinterpret_cast<freefunc>(PyType_GetSlot(type, Py_tp_free))(object);
     Py_DECREF(type);
@@ -235,8 +243,28 @@ PyObject *Viewer_load_mesh(PyObject *object, PyObject *args, PyObject *kwargs) {
         const auto uvs = a.has(3) ? rows_of<float>(self->numpy, a[3], 2, "uvs") : std::vector<float>{};
         const auto tangents = a.has(4) ? rows_of<float>(self->numpy, a[4], 4, "tangents") : std::vector<float>{};
         HeadlessViewer::Mesh mesh{.positions = positions, .normals = normals, .indices = indices, .uvs = uvs, .tangents = tangents};
-        if (a.has(5))
-            mesh.materials = string_list(a[5], "materials");
+        std::vector<std::pair<std::string, Ref>> slots;
+        if (a.has(5)) {
+            Ref iterator = Ref::check(PyObject_GetIter(a[5]));
+            while (Ref entry{PyIter_Next(iterator.get())}) {
+                auto asset = preview_material(entry.get());
+                std::string name;
+                if (asset) {
+                    Ref pyName = Ref::check(PyObject_GetAttrString(entry.get(), "name"));
+                    name = Conv<std::string>::from(pyName.get(), "material name");
+                    if (name.empty())
+                        name = "material_" + std::to_string(slots.size());
+                } else {
+                    name = Conv<std::string>::from(entry.get(), "material");
+                    entry = Ref();
+                }
+                mesh.materials.push_back(name);
+                mesh.materialAssets.push_back(std::move(asset));
+                slots.emplace_back(std::move(name), std::move(entry));
+            }
+            if (PyErr_Occurred())
+                throw_py();
+        }
         if (a.has(6))
             mesh.materialPaths = string_list(a[6], "material_paths");
         if (a.has(7)) {
@@ -248,7 +276,8 @@ PyObject *Viewer_load_mesh(PyObject *object, PyObject *args, PyObject *kwargs) {
             mesh.gameDirectory = fs_path(a[8], "game_dir");
         if (a.has(9))
             mesh.name = Conv<std::string>::from(a[9], "name");
-        call([&] { self->viewer->loadMesh(mesh); });
+        call<false>([&] { self->viewer->loadMesh(mesh); });
+        *self->materialSlots = std::move(slots);
         Py_RETURN_NONE;
     });
 }
@@ -260,11 +289,14 @@ PyObject *Viewer_load_model(PyObject *object, PyObject *args, PyObject *kwargs) 
         const auto path = fs_path(a[0], "path", false);
         HeadlessViewer::ModelInfo info;
         try {
-            info = call([&] { return self->viewer->loadModel(path); });
+            info = call<false>([&] { return self->viewer->loadModel(path); });
         } catch (const std::runtime_error &e) {
             set_smdl_error(SMDL_ERROR_IO, e.what(), path);
             throw_py();
         }
+        self->materialSlots->clear();
+        for (const auto &name : info.materials)
+            self->materialSlots->emplace_back(name, Ref());
         Ref controllers = Ref::check(PyList_New(Py_ssize_t(info.controllers.size())));
         for (size_t i = 0; i < info.controllers.size(); ++i) {
             const auto &c = info.controllers[i];
@@ -496,52 +528,75 @@ PyObject *Viewer_set_jiggle(PyObject *object, PyObject *args, PyObject *kwargs) 
     });
 }
 
+int material_index(ViewerObject *viewer, PyObject *key) {
+    const auto &slots = *viewer->materialSlots;
+    if (PyUnicode_Check(key)) {
+        const auto name = Conv<std::string>::from(key, "material slot");
+        const auto it = std::ranges::find(slots, name, &std::pair<std::string, Ref>::first);
+        if (it == slots.end())
+            raise(PyExc_KeyError, "%s", name.c_str());
+        return int(it - slots.begin());
+    }
+    const int index = Conv<int>::from(key, "material slot");
+    if (index < 0 || size_t(index) >= slots.size())
+        raise(PyExc_IndexError, "material slot out of range");
+    return index;
+}
+
+Ref original_material(ViewerObject *self, int index) {
+    const auto [path, text] = call<false>([&] { return self->viewer->materialSource(index); });
+    const auto &name = (*self->materialSlots)[index].first;
+    try {
+        return Ref::check(preview_material_from_vmt(text, name, path));
+    } catch (const PyError &) {
+        if (!PyErr_ExceptionMatches(PyExc_ValueError))
+            throw;
+        PyErr_Clear(); // malformed original still has a slot and the renderer's error report
+        return Ref::check(preview_material_from_vmt({}, name, path));
+    }
+}
+
+PyObject *bound_material(ViewerObject *self, int index) {
+    auto &entry = (*self->materialSlots)[index].second;
+    if (!entry) {
+        auto material = original_material(self, index);
+        call<false>([&] { self->viewer->setMaterial(index, preview_material(material.get()), false); });
+        entry = std::move(material);
+    }
+    return entry.get();
+}
+
 PyObject *Viewer_materials(PyObject *object, PyObject *) {
     return guarded([&]() -> PyObject * {
-        const auto materials = call([&] { return viewer_of(object)->viewer->materials(); });
+        auto *self = viewer_of(object);
+        const auto materials = call<false>([&] { return self->viewer->materials(); });
         Ref list = Ref::check(PyList_New(Py_ssize_t(materials.size())));
         for (size_t i = 0; i < materials.size(); ++i)
-            put(list.get(), Py_ssize_t(i), material_dict(materials[i]));
+            put(list.get(), Py_ssize_t(i), material_dict(materials[i], bound_material(self, int(i))));
         return list.release();
     });
 }
 
-PyObject *Viewer_set_material_params(PyObject *object, PyObject *args, PyObject *kwargs) {
+PyObject *Viewer_material(PyObject *object, PyObject *args, PyObject *kwargs) {
     return guarded([&]() -> PyObject * {
-        Args a("set_material_params", args, kwargs, {"index", "edits"}, 2, 2);
-        const int index = a.get<int>(0);
-        if (!PyDict_Check(a[1]))
-            raise(PyExc_TypeError, "edits must be a dict of VMT parameter -> str or None");
-        MaterialEdits edits;
-        Py_ssize_t pos = 0;
-        PyObject *key, *value;
-        while (PyDict_Next(a[1], &pos, &key, &value)) {
-            auto name = Conv<std::string>::from(key, "VMT parameter");
-            std::ranges::transform(name, name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-            edits[std::move(name)] = value == Py_None ? std::nullopt
-                                                      : std::optional(Conv<std::string>::from(value, "VMT value"));
-        }
-        const auto material = call([&] { return viewer_of(object)->viewer->setMaterialParams(index, edits); });
-        return material_dict(material);
+        auto *self = viewer_of(object);
+        Args a("material", args, kwargs, {"slot"}, 1, 1);
+        return Py_NewRef(bound_material(self, material_index(self, a[0])));
     });
 }
 
-PyObject *Viewer_set_material_vmt(PyObject *object, PyObject *args, PyObject *kwargs) {
+PyObject *Viewer_set_material(PyObject *object, PyObject *args, PyObject *kwargs) {
     return guarded([&]() -> PyObject * {
-        Args a("set_material_vmt", args, kwargs, {"index", "vmt_text"}, 2, 2);
-        const int index = a.get<int>(0);
-        const auto text = a.has(1) ? Conv<std::string>::from(a[1], "vmt_text") : std::string();
-        const auto material = call([&] { return viewer_of(object)->viewer->setMaterialVmt(index, text); });
-        return material_dict(material);
-    });
-}
-
-PyObject *Viewer_save_material(PyObject *object, PyObject *args, PyObject *kwargs) {
-    return guarded([&]() -> PyObject * {
-        Args a("save_material", args, kwargs, {"index"}, 1, 1);
-        const int index = a.get<int>(0);
-        call([&] { viewer_of(object)->viewer->saveMaterial(index); });
-        Py_RETURN_NONE;
+        auto *self = viewer_of(object);
+        Args a("set_material", args, kwargs, {"slot", "material"}, 2, 2);
+        const int index = material_index(self, a[0]);
+        auto material = a[1] == Py_None ? original_material(self, index) : Ref(Py_NewRef(a[1]));
+        auto asset = preview_material(material.get());
+        if (!asset)
+            raise(PyExc_TypeError, "material must be a Material or None");
+        const auto report = call<false>([&] { return self->viewer->setMaterial(index, std::move(asset)); });
+        (*self->materialSlots)[index].second = std::move(material);
+        return material_dict(report, (*self->materialSlots)[index].second.get());
     });
 }
 
@@ -578,13 +633,13 @@ PyGetSetDef viewer_attributes[] = {
 PyMethodDef viewer_methods[] = {
     VIEWER_METHOD(load_mesh, PYSMDL_KW,
                   "load_mesh(positions: NDArray, normals: NDArray, indices: NDArray, uvs: NDArray | None = None, *,"
-                  " tangents: NDArray | None = None, materials: StrSequence | None = None,"
+                  " tangents: NDArray | None = None, materials: _abc.Sequence[str | Material] | None = None,"
                   " material_paths: StrSequence | None = None, parts: NDArray | None = None,"
                   " game_dir: StrPath | None = None, name: str = 'mesh') -> None\n--\n\n"
                   "Show a mesh as if loaded from models/<name>.mdl in game_dir: (N, 3) positions and normals, (M, 3)"
                   " triangle indices, optional (N, 2) uvs and (N, 4) tangents (derived from uvs when omitted). parts:"
-                  " (first_triangle, triangle_count, material) rows; materials resolve like MDL textures under the"
-                  " material_paths ($cdmaterials) and are edited like an MDL's. Without materials it draws lit gray."),
+                  " (first_triangle, triangle_count, material) rows; strings resolve like MDL textures under"
+                  " material_paths ($cdmaterials), while Material objects bind directly. Without materials it draws lit gray."),
     VIEWER_METHOD(load_model, PYSMDL_KW,
                   "load_model(path: StrPath) -> dict[str, object]\n--\n\n"
                   "Show a compiled MDL (needs shader_dir). Returns bones, sequences, materials, bodyparts, controllers"
@@ -627,16 +682,12 @@ PyMethodDef viewer_methods[] = {
                   "Update the supplied fields of an existing rule in memory; None restores its load-time values."),
     VIEWER_METHOD(materials, METH_NOARGS,
                   "materials() -> list[dict[str, object]]\n--\n\n"
-                  "Every model material: name, vmt, shader, params (VMT values), edits, error and ignored parameters."),
-    VIEWER_METHOD(set_material_params, PYSMDL_KW,
-                  "set_material_params(index: int, edits: dict[str, str | None]) -> dict[str, object]\n--\n\n"
-                  "Replace a material's VMT parameter edits (None removes a parameter) and rebuild it; returns its state."),
-    VIEWER_METHOD(save_material, PYSMDL_KW,
-                  "save_material(index: int) -> None\n--\n\nWrite a material's edits into its VMT file, keeping its layout;"
-                  " an inline VMT replaces or creates the file."),
-    VIEWER_METHOD(set_material_vmt, PYSMDL_KW,
-                  "set_material_vmt(index: int, vmt_text: str | None) -> dict[str, object]\n--\n\n"
-                  "Give a material inline VMT text instead of its file (None or '' restores the file) and rebuild it."),
+                  "Every model material: slot metadata, last build error, ignored parameters and bound Material."),
+    VIEWER_METHOD(material, PYSMDL_KW,
+                  "material(slot: int | str) -> Material\n--\n\nReturn the live Material bound to this slot."),
+    VIEWER_METHOD(set_material, PYSMDL_KW,
+                  "set_material(slot: int | str, material: Material | None) -> dict[str, object]\n--\n\n"
+                  "Bind a live Material, or pass None to restore the original VMT. Returns the build report."),
     VIEWER_METHOD(request_frame, PYSMDL_KW,
                   "request_frame(depth: bool = False) -> OffscreenFrame\n--\n\n"
                   "Render with the current state and start an asynchronous readback."),

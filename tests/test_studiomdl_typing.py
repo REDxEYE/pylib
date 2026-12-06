@@ -67,6 +67,14 @@ class TypingTests(unittest.TestCase):
         ast.parse(stub)
         self.assertIn("def add_bone(self, name: str", stub)
         self.assertIn("StrPath = str | os.PathLike[str]", stub)
+        if hasattr(smdl, 'Texture'):
+            self.assertIn("class Texture", stub)
+            self.assertIn("class Material", stub)
+            self.assertIn("def from_pixels(", stub)
+        if hasattr(smdl, 'OffscreenViewer'):
+            self.assertIn("materials: _abc.Sequence[str | Material] | None", stub)
+            self.assertIn("def set_material(self, slot: int | str", stub)
+            self.assertNotIn("def set_material_vmt(", stub)
 
 
 if __name__ == "__main__":

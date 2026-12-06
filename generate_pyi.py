@@ -272,7 +272,10 @@ def _collect_class_ir(cls: type, include_private: bool, im: IRModule, typing: Ty
     typing = typing or Typing()
     prefix = f"{cls.__name__}."
     seen: set[str] = set(ann)
-    for name in _iter_public_names(cls, include_private):
+    # Operators a native type documents through __typing__ (e.g. Material.__getitem__) are public API too
+    operators = [k[len(prefix):] for k in typing.entries if k.startswith(prefix) and k[len(prefix):].startswith("__")
+                 and k[len(prefix):].endswith("__") and k[len(prefix):] not in ("__new__", "__init__")]
+    for name in _iter_public_names(cls, include_private) + operators:
         key = prefix + name
         owner = next((base for base in cls.__mro__ if name in base.__dict__), None)
         if key not in typing.entries and (owner is None or owner.__module__ == "builtins"):
@@ -285,7 +288,7 @@ def _collect_class_ir(cls: type, include_private: bool, im: IRModule, typing: Ty
         if isinstance(member, property):
             ic.props.append(_collect_property_ir(name, member))
         elif isinstance(raw, staticmethod):
-            fn = _collect_function_ir(name, raw.__func__, is_method=False)
+            fn = _collect_function_ir(name, raw.__func__, is_method=False, typed=typing.method_signature(key, False))
             fn.decorator = "staticmethod"
             ic.staticmethods.append(fn)
         elif isinstance(raw, classmethod):

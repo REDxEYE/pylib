@@ -6,6 +6,10 @@
 #include "modules/studiomdl_module.h"
 #include "modules/studiomdl/bind.h"
 #include "utils/utils.h"
+#ifdef PYLIB_WITH_COMPILED_PREVIEW
+#include "studiomdl/preview_material.h"
+#include "studiomdl/preview_texture.h"
+#endif
 
 #include <exception>
 #include <memory>
@@ -364,6 +368,7 @@ static int add_extra_typing(PyObject *module) {
         "from collections.abc import Buffer, Iterable, Mapping\n"
 #ifdef PYLIB_WITH_COMPILED_PREVIEW
         "from numpy.typing import NDArray\n"
+        "from pylib.vtf import ImageFormat\n"
 #endif
         "\n"
         "# `Sequence` below is the animation sequence class; abstract sequences use _abc.Sequence.\n"
@@ -424,7 +429,7 @@ static int init_module(PyObject *module) {
         add_type(module, "Result", &Result_spec, &ResultType) < 0)
         return -1;
 #ifdef PYLIB_WITH_COMPILED_PREVIEW
-    if (init_compiled_preview(module) < 0)
+    if (init_compiled_preview(module) < 0 || init_preview_texture(module) < 0 || init_preview_material(module) < 0)
         return -1;
 #endif
 #ifdef PYLIB_WITH_OFFSCREEN_VIEWER
