@@ -166,3 +166,6 @@ class CompiledPreviewTests(unittest.TestCase):
         self.assertEqual(eyes['combo'][:4:3], ('eyes_vs30', 'eyes_ps30'))
         self.assertIn((49, 1), eyes['eye_vc'])
         self.assertEqual(eyes['camera_pc'], 11)
+        self.assertEqual(smdl.plan_preview_material('Eyes', {}, False, 0)['combo'], eyes['combo'])
+        unlit_refract = smdl.plan_preview_material('EyeRefract', {'$iris': 'models/iris'}, False, 0)
+        self.assertEqual(unlit_refract['combo'][2:6:3], (0, 0))
