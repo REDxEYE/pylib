@@ -2,6 +2,7 @@
 #include "compiled_preview.h"
 
 #ifdef PYLIB_WITH_PREVIEW_SHADER
+#include "preview_material.h"
 #include "sfm_preview_material.h"
 #include "tier1_v2/string_utils.hpp"
 #include "togl/vcs.h"
@@ -308,13 +309,62 @@ PyObject *load_preview_shader(PyObject *, PyObject *args, PyObject *kwargs) {
     });
 }
 
+using ShaderParams = std::map<std::string, std::string, std::less<>>;
+
+SfmPreviewMaterial plan_material(std::string_view shader, const ShaderParams &values, bool base_alpha,
+                                 unsigned light_count) {
+    try {
+        return PlanSfmPreviewMaterial(shader, values, base_alpha, light_count);
+    } catch (const std::invalid_argument &e) {
+        raise(PyExc_ValueError, "%s", e.what());
+    }
+}
+
+PyObject *combo_tuple(const ShaderCombo &c) {
+    return Py_BuildValue("(sIIsIIO)", c.vs.c_str(), c.vsStatic, c.vsDynamic, c.ps.c_str(),
+                         c.psStatic, c.psDynamic, c.wrinkle ? Py_True : Py_False);
+}
+
+PyObject *material_plan_dict(const SfmPreviewMaterial &plan) {
+    Ref combo = Ref::check(combo_tuple(plan.combo));
+    Ref textures = Ref::check(tuple_of(plan.textures, [](const SfmPreviewTexture &t) {
+        const auto &color = t.fallback;
+        return Py_BuildValue("(IsOOO(iiii))", t.unit, t.name.c_str(), t.srgb ? Py_True : Py_False,
+                             t.cube ? Py_True : Py_False, t.opaqueAlpha ? Py_True : Py_False,
+                             color.red(), color.green(), color.blue(), color.alpha());
+    }));
+    const auto constants = [](const auto &registers) {
+        return Ref::check(tuple_of(registers, [](const auto &entry) {
+            const auto &[index, v] = entry;
+            return Py_BuildValue("(i(dddd))", index, double(v.x), double(v.y), double(v.z), double(v.w));
+        }));
+    };
+    Ref vc = constants(plan.vc), pc = constants(plan.pc);
+    Ref alpha = plan.alphaTest ? Ref::check(PyFloat_FromDouble(*plan.alphaTest)) : Ref(Py_NewRef(Py_None));
+    const auto reg = [](const std::optional<int> &value) {
+        return value ? Ref::check(PyLong_FromLong(*value)) : Ref(Py_NewRef(Py_None));
+    };
+    const auto rows = [](const std::vector<std::pair<int, int>> &values) {
+        return Ref::check(tuple_of(values, [](const auto &v) { return Py_BuildValue("(ii)", v.first, v.second); }));
+    };
+    Ref camera = reg(plan.cameraPc), ambient = reg(plan.ambientPc), lights = reg(plan.lightsPc),
+        luminance = reg(plan.luminancePc), eye_vc = rows(plan.eyeVc), eye_pc = rows(plan.eyePc);
+    return Py_BuildValue("{s:O,s:O,s:O,s:O,s:s,s:O,s:O,s:O,s:O,s:d,s:O,s:O,s:O,s:O,s:O,s:O,s:O}", "combo", combo.get(),
+                         "textures", textures.get(), "vc", vc.get(), "pc", pc.get(), "blend", plan.blend,
+                         "alpha_test", alpha.get(), "no_cull", plan.noCull ? Py_True : Py_False,
+                         "ignore_z", plan.ignoreZ ? Py_True : Py_False, "decal", plan.decal ? Py_True : Py_False,
+                         "alpha", double(plan.alpha), "base_opacity", plan.baseOpacity ? Py_True : Py_False,
+                         "camera_pc", camera.get(), "ambient_pc", ambient.get(), "lights_pc", lights.get(),
+                         "luminance_pc", luminance.get(), "eye_vc", eye_vc.get(), "eye_pc", eye_pc.get());
+}
+
 PyObject *plan_preview_material(PyObject *, PyObject *args, PyObject *kwargs) {
     return guarded([&]() -> PyObject * {
         Args a("plan_preview_material", args, kwargs, {"shader", "params", "base_alpha", "light_count"}, 4, 4);
         const auto shader = Conv<std::string>::from(a[0], "shader");
         if (!PyDict_Check(a[1]))
             raise(PyExc_TypeError, "params must be a dict of VMT string values");
-        std::map<std::string, std::string, std::less<>> values;
+        ShaderParams values;
         Py_ssize_t pos = 0;
         PyObject *key, *value;
         while (PyDict_Next(a[1], &pos, &key, &value)) {
@@ -322,47 +372,28 @@ PyObject *plan_preview_material(PyObject *, PyObject *args, PyObject *kwargs) {
             vstd::make_lower_ascii(name);
             values.try_emplace(std::move(name), Conv<std::string>::from(value, "VMT value"));
         }
-        const bool base_alpha = Conv<bool>::from(a[2], "base_alpha");
-        const auto light_count = Conv<uint32_t>::from(a[3], "light_count");
-        SfmPreviewMaterial plan;
-        try {
-            plan = PlanSfmPreviewMaterial(shader, values, base_alpha, light_count);
-        } catch (const std::invalid_argument &e) {
-            raise(PyExc_ValueError, "%s", e.what());
-        }
-        const auto &c = plan.combo;
-        Ref combo = Ref::check(Py_BuildValue("(sIIsIIO)", c.vs.c_str(), c.vsStatic, c.vsDynamic, c.ps.c_str(),
-                                            c.psStatic, c.psDynamic, c.wrinkle ? Py_True : Py_False));
-        Ref textures = Ref::check(tuple_of(plan.textures, [](const SfmPreviewTexture &t) {
-            const auto &color = t.fallback;
-            return Py_BuildValue("(IsOOO(iiii))", t.unit, t.name.c_str(), t.srgb ? Py_True : Py_False,
-                                 t.cube ? Py_True : Py_False, t.opaqueAlpha ? Py_True : Py_False,
-                                 color.red(), color.green(), color.blue(), color.alpha());
-        }));
-        const auto constants = [](const auto &registers) {
-            return Ref::check(tuple_of(registers, [](const auto &entry) {
-                const auto &[index, v] = entry;
-                return Py_BuildValue("(i(dddd))", index, double(v.x), double(v.y), double(v.z), double(v.w));
-            }));
-        };
-        Ref vc = constants(plan.vc), pc = constants(plan.pc);
-        Ref alpha = plan.alphaTest ? Ref::check(PyFloat_FromDouble(*plan.alphaTest)) : Ref(Py_NewRef(Py_None));
-        const auto reg = [](const std::optional<int> &value) {
-            return value ? Ref::check(PyLong_FromLong(*value)) : Ref(Py_NewRef(Py_None));
-        };
-        const auto rows = [](const std::vector<std::pair<int, int>> &values) {
-            return Ref::check(tuple_of(values, [](const auto &v) { return Py_BuildValue("(ii)", v.first, v.second); }));
-        };
-        Ref camera = reg(plan.cameraPc), ambient = reg(plan.ambientPc), lights = reg(plan.lightsPc),
-            luminance = reg(plan.luminancePc), eye_vc = rows(plan.eyeVc), eye_pc = rows(plan.eyePc);
-        return Py_BuildValue("{s:O,s:O,s:O,s:O,s:s,s:O,s:O,s:O,s:O,s:d,s:O,s:O,s:O,s:O,s:O,s:O,s:O}", "combo", combo.get(),
-                             "textures", textures.get(), "vc", vc.get(), "pc", pc.get(), "blend", plan.blend,
-                             "alpha_test", alpha.get(), "no_cull", plan.noCull ? Py_True : Py_False,
-                             "ignore_z", plan.ignoreZ ? Py_True : Py_False, "decal", plan.decal ? Py_True : Py_False,
-                             "alpha", double(plan.alpha), "base_opacity", plan.baseOpacity ? Py_True : Py_False,
-                             "camera_pc", camera.get(), "ambient_pc", ambient.get(), "lights_pc", lights.get(),
-                             "luminance_pc", luminance.get(), "eye_vc", eye_vc.get(), "eye_pc", eye_pc.get());
+        return material_plan_dict(plan_material(shader, values, Conv<bool>::from(a[2], "base_alpha"),
+                                                Conv<uint32_t>::from(a[3], "light_count")));
     });
+}
+
+PyObject *shader_sources(const std::string &path, const ShaderCombo &combo) {
+    togl::BlenderMaterialShader shader;
+    try {
+        ReleaseGil unlocked;
+        shader = togl::LoadBlenderMaterialShader(vstd::paths::to_fs(path), combo);
+    } catch (const std::runtime_error &e) {
+        set_smdl_error(SMDL_ERROR_IO, e.what(), path);
+        throw_py();
+    }
+    const Ref vertex = Ref::check(Conv<std::string>::to(shader.vertex)), fragment = Ref::check(Conv<std::string>::to(shader.fragment));
+    const Ref varyings = Ref::check(string_tuple(shader.varyings)), lights = Ref::check(string_tuple(shader.lightUniforms));
+    const Ref samplers = Ref::check(tuple_of(shader.samplers, [](const auto &sampler) {
+        const auto [unit, cube] = sampler;
+        const auto name = std::format("sampler{}", unit);
+        return Py_BuildValue("(Iss)", unit, cube ? "FLOAT_CUBE" : "FLOAT_2D", name.c_str());
+    }));
+    return PyTuple_Pack(5, vertex.get(), fragment.get(), varyings.get(), samplers.get(), lights.get());
 }
 
 PyObject *load_preview_material_shader(PyObject *, PyObject *args, PyObject *kwargs) {
@@ -375,26 +406,68 @@ PyObject *load_preview_material_shader(PyObject *, PyObject *args, PyObject *kwa
         const auto id = [&](int index) { return Conv<uint32_t>::from(item(index), "combo ID"); };
         const ShaderCombo combo{Conv<std::string>::from(item(0), "vertex shader"), Conv<std::string>::from(item(3), "pixel shader"),
                                 id(1), id(2), id(4), id(5), Conv<bool>::from(item(6), "wrinkle")};
-        togl::BlenderMaterialShader shader;
-        try {
-            ReleaseGil unlocked;
-            shader = togl::LoadBlenderMaterialShader(vstd::paths::to_fs(path), combo);
-        } catch (const std::runtime_error &e) {
-            set_smdl_error(SMDL_ERROR_IO, e.what(), path);
-            throw_py();
-        }
-        const Ref vertex = Ref::check(Conv<std::string>::to(shader.vertex)), fragment = Ref::check(Conv<std::string>::to(shader.fragment));
-        const Ref varyings = Ref::check(string_tuple(shader.varyings)), lights = Ref::check(string_tuple(shader.lightUniforms));
-        const Ref samplers = Ref::check(tuple_of(shader.samplers, [](const auto &sampler) {
-            const auto [unit, cube] = sampler;
-            const auto name = std::format("sampler{}", unit);
-            return Py_BuildValue("(Iss)", unit, cube ? "FLOAT_CUBE" : "FLOAT_2D", name.c_str());
+        return shader_sources(path, combo);
+    });
+}
+
+PyObject *load_material_shader(PyObject *, PyObject *args, PyObject *kwargs) {
+    return guarded([&]() -> PyObject * {
+        Args a("load_material_shader", args, kwargs, {"material", "shader_dir", "base_alpha", "light_count"}, 2, 2);
+        const auto path = fs_path(a[1], "shader_dir", false);
+        ShaderParams values;
+        Ref objects = Ref::check(PyDict_New());
+        const auto shader = preview_shader_parameters(a[0], values, objects.get());
+        const auto plan = plan_material(shader, values, a.get<bool>(2), a.get<uint32_t>(3, 1));
+        Ref result = Ref::check(material_plan_dict(plan));
+        Ref bindings = Ref::check(PyDict_New());
+        for (const auto &texture : plan.textures)
+            if (auto *object = PyDict_GetItemString(objects.get(), texture.name.c_str())) {
+                Ref unit = Ref::check(PyLong_FromUnsignedLong(texture.unit));
+                if (PyDict_SetItem(bindings.get(), unit.get(), object) < 0)
+                    throw_py();
+            }
+        Ref sources = Ref::check(shader_sources(path, plan.combo));
+        const auto directory = vstd::paths::to_utf8(std::filesystem::weakly_canonical(vstd::paths::to_fs(path)));
+        Ref key = Ref::check(Py_BuildValue("(ssO)", "sfm-blender-v1", directory.c_str(),
+                                          PyDict_GetItemString(result.get(), "combo")));
+        const auto &combo = plan.combo;
+        const bool eyes = combo.vs == "eyes_vs30" || combo.vs == "eye_refract_vs30";
+        const bool tangent = combo.vs == "phong_vs30" || combo.vs == "vertexlit_and_unlit_generic_bump_vs30";
+        constexpr std::pair<const char *, const char *> inputs[] = {
+            {"VEC3", "position"}, {"VEC2", "uv"}, {"VEC3", "normal"}, {"VEC4", "tangent"}, {"FLOAT", "wrinkle"},
+        };
+        const size_t input_count = eyes ? 2 : 3 + size_t(tangent) + size_t(combo.wrinkle);
+        Ref attributes = Ref::check(tuple_of(std::span(inputs).first(input_count), [](const auto &input) {
+            return Py_BuildValue("(ss)", input.first, input.second);
         }));
-        return PyTuple_Pack(5, vertex.get(), fragment.get(), varyings.get(), samplers.get(), lights.get());
+        // Full SM3 register banks let the host reuse one uniform buffer layout across combos.
+        Ref uniforms = Ref::check(Py_BuildValue("(sss)", "SfmConstants", "sfm",
+                                               "struct SfmConstants { vec4 vc[256]; vec4 pc[224]; };"));
+        Ref output = Ref::check(Py_BuildValue("(Iss)", 0u, "VEC4", "fragColor"));
+        if (PyDict_SetItemString(result.get(), "shader_key", key.get()) < 0 ||
+            PyDict_SetItemString(result.get(), "texture_objects", bindings.get()) < 0 ||
+            PyDict_SetItemString(result.get(), "vertex_inputs", attributes.get()) < 0 ||
+            PyDict_SetItemString(result.get(), "uniform_block", uniforms.get()) < 0 ||
+            PyDict_SetItemString(result.get(), "fragment_output", output.get()) < 0)
+            throw_py();
+        constexpr const char *names[]{"vertex", "fragment", "varyings", "samplers", "light_uniforms"};
+        for (Py_ssize_t i = 0; i < std::size(names); ++i)
+            if (PyDict_SetItemString(result.get(), names[i], PyTuple_GetItem(sources.get(), i)) < 0)
+                throw_py();
+        return result.release();
     });
 }
 
 PyMethodDef shader_methods[] = {
+    {"load_material_shader", PYSMDL_METHOD(load_material_shader), PYSMDL_KW,
+     "load_material_shader(material: Material, shader_dir: StrPath, *, base_alpha: bool = False, light_count: int = 1)"
+     " -> dict[str, object]\n--\n\n"
+     "Select an SFM combo for a Material and return Blender GLSL, resource bindings, draw state, and a hashable "
+     "shader_key scoped to the archive directory. Invalidate cached programs if the archives change in place. "
+     "Resolve Patch includes first; base_alpha describes the base texture. "
+     "vertex_inputs lists (type, name), uniform_block is (type, name, typedef GLSL), and fragment_output is "
+     "(location, type, name). Varyings are smooth VEC4; light_uniforms are INT. texture_objects maps sampler units "
+     "to attached Texture objects."},
     {"plan_preview_material", PYSMDL_METHOD(plan_preview_material), PYSMDL_KW,
      "plan_preview_material(shader: str, params: dict[str, str], base_alpha: bool, light_count: int) -> dict[str, object]\n--\n\n"
      "Resolve a Source VMT into SFM shader combos, GPU resources, and render state."},

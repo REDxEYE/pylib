@@ -1114,6 +1114,50 @@ std::shared_ptr<hlmv::MaterialAsset> preview_material(PyObject *object) {
     return MaterialType && object && PyObject_TypeCheck(object, MaterialType) ? state_of(object).asset : nullptr;
 }
 
+#ifdef PYLIB_WITH_PREVIEW_SHADER
+std::string preview_shader_parameters(PyObject *object, std::map<std::string, std::string, std::less<>> &params,
+                                      PyObject *texture_objects) {
+    if (!MaterialType || !PyObject_TypeCheck(object, MaterialType))
+        raise(PyExc_TypeError, "material must be a Material");
+    auto &state = state_of(object);
+    if (ieq(state.shader, "patch"))
+        raise(PyExc_ValueError, "resolve Patch VMT includes before loading a material shader");
+
+    std::map<std::string, const Node *, std::less<>> embedded;
+    std::set<std::string, std::less<>> references;
+    for (const auto *entries : precedence(state.entries, state.shader))
+        for (const Node &node : *entries) {
+            if (node.kind == Node::Block)
+                continue;
+            const auto [it, added] = params.try_emplace(lower(node.key), node.text);
+            if (!added)
+                continue;
+            if (node.kind == Node::Texture) {
+                embedded.emplace(it->first, &node);
+            } else {
+                std::string_view value = node.text;
+                while (!value.empty() && is_space(value.front()))
+                    value.remove_prefix(1);
+                while (!value.empty() && is_space(value.back()))
+                    value.remove_suffix(1);
+                if (value.size() >= 4 && ieq(value.substr(value.size() - 4), ".vtf"))
+                    value.remove_suffix(4);
+                if (value.starts_with(kPlaceholder))
+                    references.emplace(value);
+            }
+        }
+    for (const auto &[key, node] : embedded) {
+        std::string token = kPlaceholder + std::to_string(node->id);
+        while (references.contains(token))
+            token += '_';
+        if (PyDict_SetItemString(texture_objects, token.c_str(), node->texture.get()) < 0)
+            throw_py();
+        params.at(key) = std::move(token);
+    }
+    return state.shader;
+}
+#endif
+
 PyObject *preview_material_from_vmt(std::string_view text, std::string_view name, std::string_view path) {
     return from_text(text, name, path);
 }

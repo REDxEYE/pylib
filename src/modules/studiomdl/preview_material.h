@@ -11,6 +11,7 @@
 
 #include <Python.h>
 
+#include <map>
 #include <memory>
 #include <string_view>
 
@@ -24,6 +25,12 @@ int init_preview_material(PyObject *module);
 // The native asset behind a Material; empty when `object` is not one. Its content is null until a material built
 // from empty VMT text (a model slot whose VMT is missing) is edited for the first time.
 std::shared_ptr<hlmv::MaterialAsset> preview_material(PyObject *object);
+
+#ifdef PYLIB_WITH_PREVIEW_SHADER
+// Effective scalar parameters, with embedded Texture objects represented by tokens in texture_objects.
+std::string preview_shader_parameters(PyObject *object, std::map<std::string, std::string, std::less<>> &params,
+                                      PyObject *texture_objects);
+#endif
 
 // New Material parsed from VMT text (new reference; throws PyError). Empty text gives an editable empty Material whose
 // native content stays null until its first edit. `path`: the origin file, empty for none.

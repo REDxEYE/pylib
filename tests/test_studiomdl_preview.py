@@ -97,6 +97,42 @@ class CompiledPreviewTests(unittest.TestCase):
             self.assertNotIn('gl_ClipVertex', vs)
             self.assertNotIn('gl_FragData', ps)
 
+            import numpy as np
+
+            texture = smdl.Texture.from_pixels(np.full((2, 2, 4), 127, dtype=np.uint8))
+            material = smdl.Material('VertexLitGeneric', {
+                '$basetexture': texture, '$translucent': 1, '>=DX90': {'$alpha': .75},
+            })
+            first = smdl.load_material_shader(material, folder, base_alpha=True)
+            self.assertEqual((first['vertex'], first['fragment']), (vs, ps))
+            self.assertIs(first['texture_objects'][0], texture)
+            self.assertTrue(first['base_opacity'])
+            self.assertEqual(first['alpha'], .75)
+            self.assertIn(('VEC3', 'position'), first['vertex_inputs'])
+            self.assertEqual(first['fragment_output'], (0, 'VEC4', 'fragColor'))
+
+            material['$alpha'] = .5
+            same_combo = smdl.load_material_shader(material, folder)
+            self.assertEqual(same_combo['alpha'], .5)
+            self.assertFalse(same_combo['base_opacity'])
+            cache = {first['shader_key']: object()}
+            self.assertIn(same_combo['shader_key'], cache)
+
+            shader_archive(folder / 'vertexlit_and_unlit_generic_vs30.vcs', 4, 2,
+                           0xfffe0200, mov, 0xc00f0000, 0xa0e40009, 0xffff)
+            material['$halflambert'] = 1
+            changed = smdl.load_material_shader(material, folder)
+            self.assertIn('vTempPos = vc[9]', changed['vertex'])
+            self.assertNotIn(changed['shader_key'], cache)
+            with self.assertRaises(smdl.StudioMdlIOError):
+                smdl.load_material_shader(smdl.Material(), folder)
+            with self.assertRaisesRegex(ValueError, 'Patch'):
+                smdl.load_material_shader(smdl.Material('Patch', {'include': 'materials/base.vmt'}), folder)
+            with self.assertRaisesRegex(ValueError, 'zero to four'):
+                smdl.load_material_shader(material, folder, light_count=5)
+            with self.assertRaises(TypeError):
+                smdl.load_material_shader({}, folder)
+
     @unittest.skipUnless(smdl is not None and hasattr(smdl, 'plan_preview_material'), 'preview shaders not built')
     def test_phong_plan_keeps_masks_wrinkles_and_alpha_independent(self):
         params = {'$phong': '1', '$basetexture': 'models/head', '$bumpmap': r'models\head_normal.vtf',
