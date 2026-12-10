@@ -64,6 +64,22 @@ class OffscreenMaterialTests(unittest.TestCase):
         np.testing.assert_array_equal(self.pixel(viewer), reflected)
         self.assertIn('cube map', viewer.materials()[0]['error'])
 
+    def test_normal_alpha_masks_cubemap_with_and_without_phong(self):
+        base = s.Texture.from_pixels(np.full((4, 4, 4), [0, 0, 0, 255], dtype=np.uint8))
+        normal = s.Texture.from_pixels(np.full((4, 4, 4), [128, 128, 255, 0], dtype=np.uint8))
+        cube = s.Texture.from_pixels(np.full((6, 4, 4, 4), [255, 0, 0, 255], dtype=np.uint8))
+        for phong in (0, 1):
+            with self.subTest(phong=phong):
+                material = s.Material('VertexLitGeneric', {
+                    '$basetexture': base, '$bumpmap': normal, '$envmap': cube,
+                    '$normalmapalphaenvmapmask': 0, '$phong': phong, '$nocull': 1,
+                })
+                viewer = self.viewer(material)
+                viewer.set_light((0, 1, 0), (0, 0, 0), (0, 0, 0))
+                self.assertGreater(self.pixel(viewer)[0], 180)
+                material['$normalmapalphaenvmapmask'] = 1
+                self.assertLess(self.pixel(viewer)[0], 20)
+
     def test_file_texture_is_shared_until_reload(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'sample.vtf'

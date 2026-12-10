@@ -71,6 +71,44 @@ class CompiledPreviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preview.deform(controllers=[0, 0])
 
+    def test_eyes_aim_like_hlmv_and_follow_in_memory_edits(self):
+        import numpy as np
+
+        def forwards(eyes):  # iris U, V are -scale * (right, up): their cross is the look direction
+            looks = np.cross(eyes[:, 3, :3], eyes[:, 2, :3])
+            return looks / np.linalg.norm(looks, axis=1, keepdims=True)
+
+        model, mesh, root = box_model()
+        mesh.add_eyeball('eye', root, (0, 0, 5), 'boxmat', 2.0)
+        model.add_attachment('eyes', root, (0, 0, 5))
+        model.add_flex_controller('eyes_rightleft', 'eyes', -45, 45)
+        model.add_flex_controller('eyes_updown', 'eyes', -45, 45)
+        with tempfile.TemporaryDirectory() as directory:
+            model.compile().save(directory)
+            preview = smdl.CompiledPreview(Path(directory) / 'models/test/box.mdl')
+        side = np.array([[0, 100, 5]], np.float32)  # 90 degrees off the eyes attachment's +x
+        # Eye look: toward the camera, clamped to the engine's default 30 degree deflection
+        np.testing.assert_allclose(forwards(preview.eyes(camera=side, eye_look=True))[0],
+                                   (0.866, 0.5, 0), atol=1e-3)
+        # Without eye look: 32 units along the attachment, turned by eyes_rightleft and still clamped
+        np.testing.assert_allclose(forwards(preview.eyes(camera=side))[0], (1, 0, 0), atol=1e-4)
+        preview.deform(controllers=[45, 0])
+        np.testing.assert_allclose(forwards(preview.eyes(camera=side))[0], (0.866, 0.5, 0), atol=1e-3)
+        preview.set_max_eye_deflection(np.cos(np.radians(10)))
+        np.testing.assert_allclose(forwards(preview.eyes(camera=side))[0],
+                                   (np.cos(np.radians(10)), np.sin(np.radians(10)), 0), atol=1e-3)
+        # Without a camera: the stored forward (studiomdl's $defaultrotation front, -y), no target or limit
+        np.testing.assert_allclose(forwards(preview.eyes())[0], (0, -1, 0), atol=1e-4)
+
+        preview.set_eyeball(0, 0, (3, 0, 5), 4.0, pupil_scale=0.5)
+        eye = preview.eyes()[0]
+        np.testing.assert_allclose(eye[0, :3], (3, 0, 5), atol=1e-4)
+        self.assertAlmostEqual(float(np.linalg.norm(eye[2, :3])), 2.0, places=4)  # iris scale 1 / pupil scale
+        with self.assertRaises(IndexError):
+            preview.set_eyeball(1, 0, (0, 0, 0), 1.0)
+        with self.assertRaises(ValueError):
+            preview.set_max_eye_deflection(2.0)
+
     @unittest.skipUnless(smdl is not None and hasattr(smdl, 'load_preview_shader'), 'preview shaders not built')
     def test_blender_shader_uses_host_bindings(self):
         def shader_archive(path, static, dynamic, *words):
@@ -149,6 +187,31 @@ class CompiledPreviewTests(unittest.TestCase):
         self.assertEqual((plan['alpha_test'], plan['alpha'], plan['base_opacity'], plan['blend']), (.75, .5, True, 'ALPHA'))
         with self.assertRaises(ValueError):
             smdl.plan_preview_material('VertexLitGeneric', params, True, 5)
+
+    @unittest.skipUnless(smdl is not None and hasattr(smdl, 'plan_preview_material'), 'preview shaders not built')
+    def test_phong_albedo_tint_and_envmap_mask_keep_normal_alpha(self):
+        params = {'$phong': '1', '$bumpmap': 'models/normal', '$envmap': 'env_cubemap',
+                  '$normalmapalphaenvmapmask': '1', '$bumpmapalphaphongmask': '0',
+                  '$phongexponenttexture': 'models/exponent', '$phongalbedotint': '1'}
+        plan = smdl.plan_preview_material('VertexLitGeneric', params, True, 1)
+        self.assertEqual(dict(plan['pc'])[2][3], 1.0)
+        self.assertEqual(dict(plan['pc'])[26][:3], (-1.0, 0.0, 0.0))
+        self.assertFalse(next(t for t in plan['textures'] if t[0] == 3)[4])
+
+        params['$phongtint'] = '[0.2 0.4 0.8]'
+        params.pop('$envmap')
+        plan = smdl.plan_preview_material('VertexLitGeneric', params, True, 1)
+        self.assertNotIn(2, dict(plan['pc']))
+        self.assertAlmostEqual(dict(plan['pc'])[26][0], 0.2)
+        self.assertTrue(next(t for t in plan['textures'] if t[0] == 3)[4])
+
+    @unittest.skipUnless(smdl is not None and hasattr(smdl, 'plan_preview_material'), 'preview shaders not built')
+    def test_explicit_envmap_mask_uses_the_existing_shader_permutation(self):
+        params = {'$envmap': 'env_cubemap', '$envmapmask': 'models/mask'}
+        expected = smdl.plan_preview_material('VertexLitGeneric', params, True, 1)
+        both = smdl.plan_preview_material('VertexLitGeneric', {**params, '$basealphaenvmapmask': '1'}, True, 1)
+        self.assertEqual(both['combo'], expected['combo'])
+        self.assertIn((4, 'models/mask'), [texture[:2] for texture in both['textures']])
 
     @unittest.skipUnless(smdl is not None and hasattr(smdl, 'plan_preview_material'), 'preview shaders not built')
     def test_eye_plans_bind_eyeball_rows_and_refract_textures(self):

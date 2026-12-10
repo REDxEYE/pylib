@@ -459,6 +459,28 @@ PyObject *Viewer_set_eye_look(PyObject *object, PyObject *args, PyObject *kwargs
     });
 }
 
+PyObject *Viewer_set_eyeball(PyObject *object, PyObject *args, PyObject *kwargs) {
+    return guarded([&]() -> PyObject * {
+        Args a("set_eyeball", args, kwargs, {"eyeball", "bone", "position", "diameter", "z_angle", "pupil_scale"}, 4, 6);
+        const auto eyeball = a.get<int>(0), bone = a.get<int>(1);
+        const auto position = vec3(a[2], "position");
+        const float diameter = a.get<float>(3), zAngle = a.get<float>(4, 0.f), pupilScale = a.get<float>(5, 1.f);
+        if (eyeball < 0)
+            raise(PyExc_IndexError, "eyeball index out of range");
+        call([&] { viewer_of(object)->viewer->setEyeball(size_t(eyeball), bone, position, diameter, zAngle, pupilScale); });
+        Py_RETURN_NONE;
+    });
+}
+
+PyObject *Viewer_set_max_eye_deflection(PyObject *object, PyObject *args, PyObject *kwargs) {
+    return guarded([&]() -> PyObject * {
+        Args a("set_max_eye_deflection", args, kwargs, {"cosine"}, 1, 1);
+        const float cosine = a.get<float>(0);
+        call([&] { viewer_of(object)->viewer->setMaxEyeDeflection(cosine); });
+        Py_RETURN_NONE;
+    });
+}
+
 constexpr std::pair<std::string_view, float JiggleParams::*> jiggle_fields[] = {
 #define JIGGLE_FIELD(field) {#field, &JiggleParams::field}
     JIGGLE_FIELD(length), JIGGLE_FIELD(tipMass), JIGGLE_FIELD(yawStiffness), JIGGLE_FIELD(yawDamping),
@@ -674,6 +696,14 @@ PyMethodDef viewer_methods[] = {
     VIEWER_METHOD(set_bodygroup, PYSMDL_KW,
                   "set_bodygroup(bodypart: int, model: int) -> None\n--\n\nSubmodel shown for a body part."),
     VIEWER_METHOD(set_eye_look, PYSMDL_KW, "set_eye_look(enabled: bool) -> None\n--\n\nEyes aim at the camera."),
+    VIEWER_METHOD(set_eyeball, PYSMDL_KW,
+                  "set_eyeball(eyeball: int, bone: int, position: Vec3, diameter: float, z_angle: float = 0.0,"
+                  " pupil_scale: float = 1.0) -> None\n--\n\n"
+                  "Replace an eyeball (model order) of the loaded MDL in memory as studiomdl's `eyeball` compiles it:"
+                  " compiled bone index, model-space center, diameter, iris angle in degrees and pupil scale."),
+    VIEWER_METHOD(set_max_eye_deflection, PYSMDL_KW,
+                  "set_max_eye_deflection(cosine: float) -> None\n--\n\n"
+                  "Set the loaded MDL's max eye deflection cosine in memory (0: the engine's 30 degrees)."),
     VIEWER_METHOD(jiggles, METH_NOARGS,
                   "jiggles() -> dict[int, dict[str, int | float]]\n--\n\n"
                   "Current jiggle rules by bone index, with angles in radians and flags as a bitmask."),

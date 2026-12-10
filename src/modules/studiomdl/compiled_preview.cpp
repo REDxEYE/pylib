@@ -225,13 +225,15 @@ PyObject *Preview_deform(PyObject *object, PyObject *args, PyObject *kwargs) {
 PyObject *Preview_eyes(PyObject *object, PyObject *args, PyObject *kwargs) {
     return guarded([&]() -> PyObject * {
         auto *self = reinterpret_cast<PreviewObject *>(object);
-        Args a("eyes", args, kwargs, {"bone_to_model", "target"}, 0, 2);
+        Args a("eyes", args, kwargs, {"bone_to_model", "camera", "eye_look"}, 0, 3);
         auto pose = read_input<matrix3x4_t>(self, a[0], "bone_to_model", {self->preview->mesh().bones.size(), 3, 4});
-        const auto point = read_input<std::array<float, 3>>(self, a[1], "target", {1, 3});
+        const auto point = read_input<std::array<float, 3>>(self, a[1], "camera", {1, 3});
+        const bool eyeLook = a.get<bool>(2, false);
         std::vector<EyeballPosition> eyes;
         try {
             eyes = self->preview->eyes(pose, point.empty() ? std::nullopt
-                                                           : std::optional(Vector(point[0][0], point[0][1], point[0][2])));
+                                                           : std::optional(Vector(point[0][0], point[0][1], point[0][2])),
+                                       eyeLook);
         } catch (const std::invalid_argument &e) {
             set_smdl_error(SMDL_ERROR_INVALID_ARGUMENT, e.what());
             throw_py();
@@ -243,6 +245,44 @@ PyObject *Preview_eyes(PyObject *object, PyObject *args, PyObject *kwargs) {
                     for (const float value : {row.x, row.y, row.z, row.w})
                         *out++ = value;
         });
+    });
+}
+
+PyObject *Preview_set_eyeball(PyObject *object, PyObject *args, PyObject *kwargs) {
+    return guarded([&]() -> PyObject * {
+        auto *self = reinterpret_cast<PreviewObject *>(object);
+        Args a("set_eyeball", args, kwargs, {"eyeball", "bone", "position", "diameter", "z_angle", "pupil_scale"}, 4, 6);
+        const auto eyeball = a.get<int>(0), bone = a.get<int>(1);
+        const auto position = Conv<std::array<float, 3>>::from(a[2], "position");
+        const float diameter = a.get<float>(3), zAngle = a.get<float>(4, 0.f), pupilScale = a.get<float>(5, 1.f);
+        if (eyeball < 0)
+            raise(PyExc_IndexError, "eyeball index out of range");
+        try {
+            self->preview->setEyeball(size_t(eyeball), bone, Vector(position[0], position[1], position[2]), diameter,
+                                      zAngle, pupilScale);
+        } catch (const std::invalid_argument &e) {
+            set_smdl_error(SMDL_ERROR_INVALID_ARGUMENT, e.what());
+            throw_py();
+        } catch (const std::out_of_range &e) {
+            set_smdl_error(SMDL_ERROR_OUT_OF_RANGE, e.what());
+            throw_py();
+        }
+        Py_RETURN_NONE;
+    });
+}
+
+PyObject *Preview_set_max_eye_deflection(PyObject *object, PyObject *args, PyObject *kwargs) {
+    return guarded([&]() -> PyObject * {
+        auto *self = reinterpret_cast<PreviewObject *>(object);
+        Args a("set_max_eye_deflection", args, kwargs, {"cosine"}, 1, 1);
+        const float cosine = a.get<float>(0);
+        try {
+            self->preview->setMaxEyeDeflection(cosine);
+        } catch (const std::invalid_argument &e) {
+            set_smdl_error(SMDL_ERROR_INVALID_ARGUMENT, e.what());
+            throw_py();
+        }
+        Py_RETURN_NONE;
     });
 }
 
@@ -274,9 +314,20 @@ PyMethodDef preview_methods[] = {
      " -> tuple[NDArray, NDArray] | tuple[NDArray, NDArray, NDArray, NDArray]\n--\n\n"
      "Return model-space positions and normals after applying compiled flexes and skinning."},
     {"eyes", PYSMDL_METHOD(Preview_eyes), PYSMDL_KW,
-     "eyes(bone_to_model: NDArray | None = None, target: NDArray | None = None) -> NDArray\n--\n\n"
-     "Return (eyeballs, 4, 4) eye shader rows (origin, up, iris U, iris V) in model space, looking at target (shape"
-     " (1, 3)) or along each eyeball's rest forward."},
+     "eyes(bone_to_model: NDArray | None = None, camera: NDArray | None = None, eye_look: bool = False) -> NDArray"
+     "\n--\n\n"
+     "Return (eyeballs, 4, 4) eye shader rows (origin, up, iris U, iris V) in model space. With the model-space camera"
+     " (shape (1, 3)) the eyes aim like HLMV: 32 units along the eyes attachment (at the camera with eye_look, or"
+     " without the attachment), turned by the eyes_rightleft / eyes_updown values of the last deform and clamped to"
+     " the max eye deflection. Without a camera: along each eyeball's rest forward."},
+    {"set_eyeball", PYSMDL_METHOD(Preview_set_eyeball), PYSMDL_KW,
+     "set_eyeball(eyeball: int, bone: int, position: Vec3, diameter: float, z_angle: float = 0.0,"
+     " pupil_scale: float = 1.0) -> None\n--\n\n"
+     "Replace an eyeball (model order) in memory as studiomdl's `eyeball` compiles it: compiled bone index,"
+     " model-space center, diameter, iris angle in degrees and pupil scale."},
+    {"set_max_eye_deflection", PYSMDL_METHOD(Preview_set_max_eye_deflection), PYSMDL_KW,
+     "set_max_eye_deflection(cosine: float) -> None\n--\n\n"
+     "Set the eyes' max deflection cosine in memory ($maxeyedeflection's stored value; 0: the engine's 30 degrees)."},
     {nullptr, nullptr, 0, nullptr},
 };
 
