@@ -399,14 +399,15 @@ PyObject *material_plan_dict(const SfmPreviewMaterial &plan) {
         return Ref::check(tuple_of(values, [](const auto &v) { return Py_BuildValue("(ii)", v.first, v.second); }));
     };
     Ref camera = reg(plan.cameraPc), ambient = reg(plan.ambientPc), lights = reg(plan.lightsPc),
-        luminance = reg(plan.luminancePc), eye_vc = rows(plan.eyeVc), eye_pc = rows(plan.eyePc);
-    return Py_BuildValue("{s:O,s:O,s:O,s:O,s:s,s:O,s:O,s:O,s:O,s:d,s:O,s:O,s:O,s:O,s:O,s:O,s:O}", "combo", combo.get(),
+        luminance = reg(plan.luminancePc), occlusion = reg(plan.occlusionUnit), screen = reg(plan.screenPc), eye_vc = rows(plan.eyeVc), eye_pc = rows(plan.eyePc);
+    return Py_BuildValue("{s:O,s:O,s:O,s:O,s:s,s:O,s:O,s:O,s:O,s:d,s:O,s:O,s:O,s:O,s:O,s:O,s:O,s:O,s:O}", "combo", combo.get(),
                          "textures", textures.get(), "vc", vc.get(), "pc", pc.get(), "blend", plan.blend,
                          "alpha_test", alpha.get(), "no_cull", plan.noCull ? Py_True : Py_False,
                          "ignore_z", plan.ignoreZ ? Py_True : Py_False, "decal", plan.decal ? Py_True : Py_False,
                          "alpha", double(plan.alpha), "base_opacity", plan.baseOpacity ? Py_True : Py_False,
                          "camera_pc", camera.get(), "ambient_pc", ambient.get(), "lights_pc", lights.get(),
-                         "luminance_pc", luminance.get(), "eye_vc", eye_vc.get(), "eye_pc", eye_pc.get());
+                         "luminance_pc", luminance.get(), "occlusion_unit", occlusion.get(), "screen_pc", screen.get(),
+                         "eye_vc", eye_vc.get(), "eye_pc", eye_pc.get());
 }
 
 PyObject *plan_preview_material(PyObject *, PyObject *args, PyObject *kwargs) {

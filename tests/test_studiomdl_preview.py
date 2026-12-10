@@ -176,9 +176,11 @@ class CompiledPreviewTests(unittest.TestCase):
         params = {'$phong': '1', '$basetexture': 'models/head', '$bumpmap': r'models\head_normal.vtf',
                   '$bumpmapalphaphongmask': '0',
                   '$compress': 'models/compress', '$phongexponenttexture': 'models/exponent',
-                  '$envmap': 'env_cubemap', '$alpha': '.5', '$alphatest': '1', '$alphatestreference': '.75'}
+                  '$envmap': 'env_cubemap', '$alpha': '.5', '$alphatest': '1', '$alphatestreference': '.75',
+                  '$ambientocclusion': '.5'}
         plan = smdl.plan_preview_material('VertexLitGeneric', params, True, 4)
-        self.assertEqual(plan['combo'][3:], ('phong_ps30', 21569, 16, True))
+        self.assertEqual(plan['combo'][3:], ('phong_ps30', 64577, 16, True))  # TOOL_MODE: SFM's SSAO combos
+        self.assertEqual((plan['occlusion_unit'], plan['screen_pc'], dict(plan['pc'])[11][3]), (15, 32, .5))
         textures = {texture[0]: texture[1:] for texture in plan['textures']}
         self.assertEqual(textures[3][:4], ('models/head_normal', False, False, True))
         self.assertEqual(textures[11], textures[3])

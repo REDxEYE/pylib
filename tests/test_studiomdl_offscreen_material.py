@@ -123,3 +123,30 @@ class OffscreenMaterialTests(unittest.TestCase):
             np.testing.assert_array_equal(self.pixel(left), [0, 0, 255])
             restored['$color'] = [1, 0, 1]
             np.testing.assert_array_equal(self.pixel(left), [255, 0, 255])
+
+    def test_ambient_occlusion_darkens_phong_corner_by_material_strength(self):
+        base = s.Texture.from_pixels(np.full((4, 4, 4), [200, 200, 200, 255], dtype=np.uint8))
+
+        def column(strength, enabled):
+            params = {'$basetexture': base, '$phong': 1, '$nocull': 1}
+            if strength is not None:
+                params['$ambientocclusion'] = strength
+            material = s.Material('VertexLitGeneric', params)
+            viewer = s.OffscreenViewer(64, 64, SHADERS)
+            # A wall facing the camera standing on a floor: SSAO darkens the inside corner only.
+            viewer.load_mesh([[-10, 0, -10], [10, 0, -10], [10, 0, 10], [-10, 0, 10],
+                              [-10, -20, -10], [10, -20, -10], [10, 0, -10], [-10, 0, -10]],
+                             [[0, -1, 0]] * 4 + [[0, 0, 1]] * 4, [[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]],
+                             [[0, 0], [1, 0], [1, 1], [0, 1]] * 2, materials=[material])
+            viewer.set_view_projection([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, -30], [0, 0, 0, 1]],
+                                       [[2, 0, 0, 0], [0, 2, 0, 0], [0, 0, -1.02, -2.02], [0, 0, -1, 0]])
+            viewer.set_light((0, 1, 0), (0, 0, 0), (0.5, 0.5, 0.5))
+            viewer.set_ambient_occlusion(enabled)
+            return viewer.render()[0][:, 32, 0].astype(int)  # rows run bottom-up: the corner is near row 11
+
+        plain = column(1, False)
+        occluded = column(1, True)
+        self.assertLess(occluded[10], plain[10] - 20)  # wall just above the corner
+        self.assertEqual(occluded[32], plain[32])  # wall centre, beyond the sample radius
+        np.testing.assert_array_equal(column(0, True), plain)  # $ambientocclusion 0 ignores the buffer
+        np.testing.assert_array_equal(column(None, True), occluded)  # unset: SFM's tools-mode default of 1

@@ -459,6 +459,16 @@ PyObject *Viewer_set_eye_look(PyObject *object, PyObject *args, PyObject *kwargs
     });
 }
 
+PyObject *Viewer_set_ambient_occlusion(PyObject *object, PyObject *args, PyObject *kwargs) {
+    return guarded([&]() -> PyObject * {
+        Args a("set_ambient_occlusion", args, kwargs, {"enabled", "radius", "strength", "bias"}, 1, 4);
+        const bool enabled = a.get<bool>(0);
+        const float radius = a.get<float>(1, 15.f), strength = a.get<float>(2, 1.f), bias = a.get<float>(3, 0.0005f);
+        call([&] { viewer_of(object)->viewer->setAmbientOcclusion(enabled, radius, strength, bias); });
+        Py_RETURN_NONE;
+    });
+}
+
 PyObject *Viewer_set_eyeball(PyObject *object, PyObject *args, PyObject *kwargs) {
     return guarded([&]() -> PyObject * {
         Args a("set_eyeball", args, kwargs, {"eyeball", "bone", "position", "diameter", "z_angle", "pupil_scale"}, 4, 6);
@@ -696,6 +706,9 @@ PyMethodDef viewer_methods[] = {
     VIEWER_METHOD(set_bodygroup, PYSMDL_KW,
                   "set_bodygroup(bodypart: int, model: int) -> None\n--\n\nSubmodel shown for a body part."),
     VIEWER_METHOD(set_eye_look, PYSMDL_KW, "set_eye_look(enabled: bool) -> None\n--\n\nEyes aim at the camera."),
+    VIEWER_METHOD(set_ambient_occlusion, PYSMDL_KW,
+                  "set_ambient_occlusion(enabled: bool, radius: float = 15.0, strength: float = 1.0, bias: float = 0.0005) -> None\n--\n\n"
+                  "SFM's screen-space ambient occlusion (DmeCamera SSAORadius, SSAOStrength, SSAOBias)."),
     VIEWER_METHOD(set_eyeball, PYSMDL_KW,
                   "set_eyeball(eyeball: int, bone: int, position: Vec3, diameter: float, z_angle: float = 0.0,"
                   " pupil_scale: float = 1.0) -> None\n--\n\n"
