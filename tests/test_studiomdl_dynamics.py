@@ -427,3 +427,57 @@ class DynamicsCompileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _jiggle_pose(root_x=0.0):
+    import numpy as np
+    pose = np.zeros((3, 3, 4), np.float32)
+    pose[:, :, :3] = np.eye(3)
+    pose[0, 0, 3] = root_x
+    pose[1, :, 3] = (root_x, 0, 10)  # jiggle bone, +Z along its length
+    pose[2, :, 3] = (root_x, 0, 20)  # under the jiggle bone
+    return pose
+
+
+@unittest.skipIf(smdl is None, SKIP)
+class JiggleSimulationTests(unittest.TestCase):
+    def setUp(self):
+        self.simulation = smdl.JiggleSimulation([-1, 0, 1])
+        self.simulation.set_rule(1, {"flags": 0x01 | 0x20, "length": 10.0})  # flexible, length constraint
+
+    def test_the_tip_lags_behind_a_moving_bone_then_settles(self):
+        import numpy as np
+        simulation = self.simulation
+        rest = simulation.solve(_jiggle_pose(), 0.0)
+        np.testing.assert_allclose(rest, _jiggle_pose(), atol=1e-5)
+        moved = simulation.solve(_jiggle_pose(5.0), 1 / 60)
+        np.testing.assert_allclose(moved[0], _jiggle_pose(5.0)[0])  # no rule: passed through
+        self.assertLess(moved[1, 0, 2], -0.05)  # +Z tilts back against the motion
+        np.testing.assert_allclose(simulation.solve(_jiggle_pose(5.0), 1 / 60), moved)  # same time: no new step
+        # The child keeps its offset from the jiggled bone
+        np.testing.assert_allclose(moved[2, :, 3], moved[1, :, 3] + 10 * moved[1, :, 2], atol=1e-4)
+        for frame in range(2, 600):
+            settled = simulation.solve(_jiggle_pose(5.0), frame / 60)
+        np.testing.assert_allclose(settled, _jiggle_pose(5.0), atol=1e-3)
+
+    def test_removed_rules_and_reset_restart_from_the_pose(self):
+        import numpy as np
+        simulation = self.simulation
+        simulation.solve(_jiggle_pose(), 0.0)
+        simulation.solve(_jiggle_pose(5.0), 1 / 60)
+        simulation.reset()
+        np.testing.assert_allclose(simulation.solve(_jiggle_pose(5.0), 2 / 60), _jiggle_pose(5.0), atol=1e-5)
+        simulation.set_rule(1, None)
+        np.testing.assert_allclose(simulation.solve(_jiggle_pose(9.0), 3 / 60), _jiggle_pose(9.0))
+
+    def test_invalid_input_is_rejected(self):
+        with self.assertRaises(ValueError):
+            smdl.JiggleSimulation([-1, 1])  # a bone its own parent
+        with self.assertRaises(ValueError):
+            self.simulation.set_rule(1, {"flags": 0x01 | 0x02})  # flexible and rigid
+        with self.assertRaises(ValueError):
+            self.simulation.set_rule(1, {"lenght": 3.0})
+        with self.assertRaises(IndexError):
+            self.simulation.set_rule(3, None)
+        with self.assertRaises(ValueError):
+            self.simulation.solve(_jiggle_pose()[:2], 0.0)

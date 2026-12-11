@@ -20,6 +20,7 @@ PyTypeObject *ModelType = nullptr;
 static PyTypeObject *ResultType = nullptr;
 static PyObject *MessageType = nullptr;  // collections.namedtuple("Message", "severity text")
 
+int init_jiggle_simulation(PyObject *module);
 #ifdef PYLIB_WITH_COMPILED_PREVIEW
 int init_compiled_preview(PyObject *module);
 #endif
@@ -427,6 +428,8 @@ static int init_module(PyObject *module) {
         return -1;
     if (typed_members("Result", Result_methods, Result_getsets) < 0 ||
         add_type(module, "Result", &Result_spec, &ResultType) < 0)
+        return -1;
+    if (init_jiggle_simulation(module) < 0)
         return -1;
 #ifdef PYLIB_WITH_COMPILED_PREVIEW
     if (init_compiled_preview(module) < 0 || init_preview_texture(module) < 0 || init_preview_material(module) < 0)

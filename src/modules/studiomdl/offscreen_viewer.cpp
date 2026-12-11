@@ -1,4 +1,5 @@
 #include "modules/studiomdl/bind.h"
+#include "jiggle_fields.h"
 #include "headless_viewer.h"
 #include "preview_material.h"
 
@@ -390,7 +391,7 @@ PyObject *Viewer_set_lights(PyObject *object, PyObject *args, PyObject *kwargs) 
 PyObject *Viewer_set_pose(PyObject *object, PyObject *args, PyObject *kwargs) {
     return guarded([&]() -> PyObject * {
         auto *self = viewer_of(object);
-        Args a("set_pose", args, kwargs, {"bone_to_model", "jiggle"}, 0, 1);
+        Args a("set_pose", args, kwargs, {"bone_to_model"}, 0, 1);
         std::vector<matrix3x4_t> pose;
         if (a.has(0)) {
             const auto values = rows_of<float>(self->numpy, a[0], 12, "bone_to_model");
@@ -398,8 +399,7 @@ PyObject *Viewer_set_pose(PyObject *object, PyObject *args, PyObject *kwargs) {
             static_assert(sizeof(matrix3x4_t) == 12 * sizeof(float));
             std::memcpy(static_cast<void *>(pose.data()), values.data(), values.size() * sizeof(float));
         }
-        const bool jiggle = a.get<bool>(1, false);
-        call([&] { self->viewer->setPose(pose, jiggle); });
+        call([&] { self->viewer->setPose(pose); });
         Py_RETURN_NONE;
     });
 }
@@ -491,30 +491,13 @@ PyObject *Viewer_set_max_eye_deflection(PyObject *object, PyObject *args, PyObje
     });
 }
 
-constexpr std::pair<std::string_view, float JiggleParams::*> jiggle_fields[] = {
-#define JIGGLE_FIELD(field) {#field, &JiggleParams::field}
-    JIGGLE_FIELD(length), JIGGLE_FIELD(tipMass), JIGGLE_FIELD(yawStiffness), JIGGLE_FIELD(yawDamping),
-    JIGGLE_FIELD(pitchStiffness), JIGGLE_FIELD(pitchDamping), JIGGLE_FIELD(alongStiffness), JIGGLE_FIELD(alongDamping),
-    JIGGLE_FIELD(angleLimit), JIGGLE_FIELD(minYaw), JIGGLE_FIELD(maxYaw), JIGGLE_FIELD(yawFriction), JIGGLE_FIELD(yawBounce),
-    JIGGLE_FIELD(minPitch), JIGGLE_FIELD(maxPitch), JIGGLE_FIELD(pitchFriction), JIGGLE_FIELD(pitchBounce),
-    JIGGLE_FIELD(baseMass), JIGGLE_FIELD(baseStiffness), JIGGLE_FIELD(baseDamping), JIGGLE_FIELD(baseMinLeft),
-    JIGGLE_FIELD(baseMaxLeft), JIGGLE_FIELD(baseLeftFriction), JIGGLE_FIELD(baseMinUp), JIGGLE_FIELD(baseMaxUp),
-    JIGGLE_FIELD(baseUpFriction), JIGGLE_FIELD(baseMinForward), JIGGLE_FIELD(baseMaxForward), JIGGLE_FIELD(baseForwardFriction),
-#undef JIGGLE_FIELD
-};
-
 PyObject *Viewer_jiggles(PyObject *object, PyObject *) {
     return guarded([&]() -> PyObject * {
         const auto rules = call([&] { return viewer_of(object)->viewer->jiggles(); });
         Ref out = Ref::check(PyDict_New());
         for (const auto &[bone, rule] : rules) {
             Ref key = Ref::check(PyLong_FromLong(bone));
-            Ref params = Ref::check(Py_BuildValue("{s:I}", "flags", rule.flags));
-            for (const auto &[name, field] : jiggle_fields) {
-                Ref value = Ref::check(PyFloat_FromDouble(rule.*field));
-                if (PyDict_SetItemString(params.get(), name.data(), value.get()) < 0)
-                    throw_py();
-            }
+            Ref params = Ref::check(jiggle_dict(rule));
             if (PyDict_SetItem(out.get(), key.get(), params.get()) < 0)
                 throw_py();
         }
@@ -538,19 +521,7 @@ PyObject *Viewer_set_jiggle(PyObject *object, PyObject *args, PyObject *kwargs) 
         if (it == rules.end())
             raise(PyExc_IndexError, "bone has no jiggle rule");
         auto rule = it->second;
-        Py_ssize_t pos = 0;
-        PyObject *key, *value;
-        while (PyDict_Next(a[1], &pos, &key, &value)) {
-            const auto name = Conv<std::string>::from(key, "jiggle field");
-            if (name == "flags") {
-                rule.flags = Conv<uint32_t>::from(value, "flags");
-                continue;
-            }
-            const auto field = std::ranges::find_if(jiggle_fields, [&](const auto &entry) { return entry.first == name; });
-            if (field == std::end(jiggle_fields))
-                raise(PyExc_ValueError, "unknown jiggle field: %s", name.c_str());
-            rule.*(field->second) = Conv<float>::from(value, field->first.data());
-        }
+        update_jiggle(rule, a[1]);
         try {
             viewer.setJiggle(bone, rule);
         } catch (const std::invalid_argument &e) {
@@ -694,9 +665,8 @@ PyMethodDef viewer_methods[] = {
                   " 'point' uses a model-space position and 1/(1+quadratic*d*d) falloff; 'directional' uses the"
                   " direction of travel and ignores falloff. RGB and ambient are linear."),
     VIEWER_METHOD(set_pose, PYSMDL_KW,
-                  "set_pose(bone_to_model: NDArray | None = None, *, jiggle: bool = False) -> None\n--\n\n"
-                  "Bone-to-model matrices (bones, 3, 4); None plays the sequence. Jiggle runs in model space on"
-                  " top of the supplied pose and steps with advance()."),
+                  "set_pose(bone_to_model: NDArray | None = None) -> None\n--\n\n"
+                  "Bone-to-model matrices (bones, 3, 4); None plays the sequence."),
     VIEWER_METHOD(set_flex, PYSMDL_KW,
                   "set_flex(controllers: NDArray) -> None\n--\n\nOne value per flex controller, in controller units."),
     VIEWER_METHOD(set_sequence, PYSMDL_KW, "set_sequence(index: int) -> None\n--\n\nPlay a sequence."),

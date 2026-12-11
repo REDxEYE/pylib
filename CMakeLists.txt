@@ -110,6 +110,7 @@ if (PYLIB_WITH_STUDIOMDL)
             src/modules/studiomdl/animation.cpp
             src/modules/studiomdl/collision.cpp
             src/modules/studiomdl/bone_dynamics.cpp
+            src/modules/studiomdl/jiggle_simulation.cpp
             src/modules/studiomdl/qc.cpp
     )
     target_compile_definitions(pylib PRIVATE PYLIB_WITH_STUDIOMDL)
