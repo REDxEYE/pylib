@@ -191,11 +191,28 @@ jobs:
           unresolved=$(comm -23 undefined.txt defined.txt)
           if [ -n "$unresolved" ]; then echo "Unresolved symbols:"; echo "$unresolved"; exit 1; fi
 
+      # The module needs libpython3.so, which Blender's Android port does not ship (it bundles only libpython3.X.so).
+      # Per Python minor, a stub with soname libpython3.so that depends on libpython3.X.so stands in for it; SourceIO
+      # loads the one matching the running Python before importing the module.
+      - name: Build libpython3.so stubs
+        run: |
+          CLANG="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=${{ matrix.triple }}${ANDROID_API}"
+          echo > empty.c
+          for minor in 11 12 13 14 15; do
+            mkdir -p build/python3.$minor
+            $CLANG -shared -nostdlib empty.c -Wl,-soname,libpython3.$minor.so -o libpython3.$minor.so
+            $CLANG -shared -nostdlib empty.c -Wl,-soname,libpython3.so -Wl,--no-as-needed ./libpython3.$minor.so \
+              -o build/python3.$minor/libpython3.so
+            readelf -d build/python3.$minor/libpython3.so | grep -E 'NEEDED|SONAME'
+          done
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-${{ matrix.abi }}-binaries
-          path: build/pylib.abi3.so
+          path: |
+            build/pylib.abi3.so
+            build/python3.*/libpython3.so
 
 
   build-macos-universal:
