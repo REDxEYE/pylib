@@ -66,7 +66,14 @@ SET(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(zstd)
 
 FetchContent_MakeAvailable(tinyexr)
+if (ANDROID)
+    # compressonator links stdc++fs on every non-Windows host; the NDK's libc++ has std::filesystem built in.
+    add_library(stdc++fs INTERFACE)
+endif ()
 FetchContent_MakeAvailable(VTFEdit)
+if (ANDROID)
+    target_include_directories(CMP_Compressonator SYSTEM PRIVATE "${CMAKE_CURRENT_LIST_DIR}/android")
+endif ()
 FetchContent_MakeAvailable(lz4)
 
 add_library(tinyexr STATIC

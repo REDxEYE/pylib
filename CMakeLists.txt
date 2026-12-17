@@ -88,6 +88,16 @@ target_link_libraries(pylib PRIVATE Python3::SABIModule tinyexr libzstd lz4_stat
 if (WIN32)
     target_link_libraries(pylib PRIVATE Shlwapi)
 endif ()
+# Android resolves an extension module's symbols only through its own DT_NEEDED chain, so the module must name
+# libpython. libpython3.so (CPython's stable-ABI forwarder to libpython3.X.so) keeps it version-independent; it exports
+# nothing itself, so the Py* symbols stay undefined at link time (-z undefs overrides the NDK's --no-undefined).
+if (ANDROID)
+    if (NOT Python3_SABI_LIBRARY)
+        message(FATAL_ERROR "Android builds need -DPython3_SABI_LIBRARY=<android python prefix>/lib/libpython3.so")
+    endif ()
+    target_link_libraries(pylib PRIVATE "${Python3_SABI_LIBRARY}")
+    target_link_options(pylib PRIVATE "LINKER:--no-as-needed" "LINKER:-z,undefs")
+endif ()
 
 target_include_directories(pylib PRIVATE ./include)
 

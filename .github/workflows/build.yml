@@ -114,6 +114,90 @@ jobs:
           path: build/pylib.abi3.so
 
 
+  build-android:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            triple: aarch64-linux-android
+          - abi: x86_64
+            triple: x86_64-linux-android
+    env:
+      # CPython's official Android build: headers plus libpython3.so to link against. Its minimum API level is 24.
+      ANDROID_PYTHON_VERSION: 3.14.2
+      ANDROID_API: 24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mozilla-actions/sccache-action@v0.0.11
+
+      # FindPython takes the version from the host interpreter; keep its minor version equal to the Android headers'.
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install Ninja
+        run: python -m pip install ninja
+
+      # r29: the first NDK whose libc++ has floating point std::from_chars (smd_parser).
+      - name: Set up NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r29
+          add-to-path: false
+
+      - name: Download Android Python
+        run: |
+          mkdir android-python
+          curl -sSfL "https://www.python.org/ftp/python/${ANDROID_PYTHON_VERSION}/python-${ANDROID_PYTHON_VERSION}-${{ matrix.triple }}.tar.gz" \
+            | tar xz -C android-python
+
+      # studiomdl_v2 has no Android platform layer; SourceIO runs without pylib.studiomdl.
+      - name: Configure
+        run: |
+          PREFIX="$PWD/android-python/prefix"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=${{ matrix.abi }} \
+            -DANDROID_PLATFORM=android-${ANDROID_API} \
+            -DPython3_EXECUTABLE="$(which python)" \
+            -DPython3_INCLUDE_DIR="$PREFIX/include/python${ANDROID_PYTHON_VERSION%.*}" \
+            -DPython3_SABI_LIBRARY="$PREFIX/lib/libpython3.so" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DPYLIB_WITH_STUDIOMDL=OFF
+
+      - name: Build
+        run: cmake --build build --target pylib --parallel
+
+      - name: Strip debug and unused symbols
+        run: |
+          "${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded build/pylib.abi3.so
+
+      # The module links with undefined symbols allowed (see CMakeLists.txt), so check here that every one of them is
+      # exported by libpython or the API-level libc/libm/libdl it will load against.
+      - name: Check undefined symbols
+        run: |
+          TOOLCHAIN="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64"
+          LIBS="$TOOLCHAIN/sysroot/usr/lib/${{ matrix.triple }}/${ANDROID_API}"
+          "$TOOLCHAIN/bin/llvm-nm" -D --defined-only \
+            "android-python/prefix/lib/libpython${ANDROID_PYTHON_VERSION%.*}.so" \
+            "$LIBS/libc.so" "$LIBS/libm.so" "$LIBS/libdl.so" | awk 'NF==3{print $3}' | sed 's/@.*//' | sort -u > defined.txt
+          "$TOOLCHAIN/bin/llvm-nm" -D --undefined-only build/pylib.abi3.so | awk '$1=="U"{print $2}' | sed 's/@.*//' | sort -u > undefined.txt
+          readelf -d build/pylib.abi3.so | grep NEEDED
+          unresolved=$(comm -23 undefined.txt defined.txt)
+          if [ -n "$unresolved" ]; then echo "Unresolved symbols:"; echo "$unresolved"; exit 1; fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.abi }}-binaries
+          path: build/pylib.abi3.so
+
+
   build-macos-universal:
     # Intel: the arm64 runners are often at low capacity; both slices cross-compile either way.
     runs-on: macos-26-intel
