@@ -156,6 +156,8 @@ jobs:
             | tar xz -C android-python
 
       # studiomdl_v2 has no Android platform layer; SourceIO runs without pylib.studiomdl.
+      # No module scanning: CMake 4.5 then synthesizes `import std` for C++20 targets, and with no libc++ module
+      # manifest in the NDK it picks the runner's libstdc++ std.cc, which the NDK clang cannot compile.
       - name: Configure
         run: |
           PREFIX="$PWD/android-python/prefix"
@@ -168,6 +170,7 @@ jobs:
             -DPython3_INCLUDE_DIR="$PREFIX/include/python${ANDROID_PYTHON_VERSION%.*}" \
             -DPython3_SABI_LIBRARY="$PREFIX/lib/libpython3.so" \
             -DBUILD_SHARED_LIBS=OFF \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
             -DPYLIB_WITH_STUDIOMDL=OFF
 
       - name: Build
