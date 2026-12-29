@@ -63,8 +63,18 @@ jobs:
 
 
   build-linux:
-    runs-on: ubuntu-latest
-    container: quay.io/pypa/manylinux_2_28_x86_64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            artifact: linux-binaries
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            artifact: linux-arm64-binaries
+    runs-on: ${{ matrix.runner }}
+    container: quay.io/pypa/manylinux_2_28_${{ matrix.arch }}
     env:
       PYTHON: /opt/python/cp311-cp311/bin/python
     steps:
@@ -110,7 +120,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: linux-binaries
+          name: ${{ matrix.artifact }}
           path: build/pylib.abi3.so
 
 
