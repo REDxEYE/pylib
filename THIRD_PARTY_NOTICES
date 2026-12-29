@@ -1,0 +1,15 @@
+THIRD-PARTY NOTICES — pylib
+
+The root MIT license applies only to original material for which REDxEYE has authority to grant that license. It does not apply to third-party material, Valve-derived code or modifications subject to upstream terms. Original notices and applicable upstream terms take precedence for those components.
+
+LZ4 1.10.0 — BSD-2-Clause (library); licenses/lz4.txt
+meshoptimizer 1.2 — MIT; licenses/meshoptimizer.txt
+TinyEXR 3.2.0 — BSD-3-Clause; licenses/tinyexr.txt
+Zstandard 1.5.7 — BSD-3-Clause option; licenses/zstd.txt
+miniz 3.1.2 — MIT; licenses/miniz.txt (build applies a local patch).
+VTFLib — LGPL-2.1-or-later; https://github.com/REDxEYE/VTFLib ; licenses/LGPL-2.1.txt. Preserve original source notices and supply corresponding source and a compliant relinking mechanism for static binary distributions.
+studiomdl_v2 — optional, enabled by default; https://github.com/REDxEYE/studiomdl_v2 ; see licenses/Valve-SDK-PROVENANCE.txt and include all applicable dependency notices.
+
+Pending original license collection: VTFLib copyright notices, Compressonator and its bundled dependencies, stb, bcdec, CPython (if redistributed), other vendored headers and platform-specific dependencies. Verify the actual build contents before release.
+
+Release status: preliminary notice bundle; not a complete redistribution compliance package. Verify copyright year/holder, upstream license files, transitive dependencies and applicable Valve permissions before publishing.
